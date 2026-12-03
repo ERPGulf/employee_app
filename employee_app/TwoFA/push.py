@@ -50,7 +50,6 @@ PUSH_LIMIT = (5, 10 * 60)  # push requests per user per 10 minutes
 REG_FAIL_LIMIT = (5, 60 * 60)  # failed registrations per user per hour
 POLL_LIMIT_PER_HOUR = 3600  # login_status calls per IP per hour (one every 2 s from many tabs)
 
-SENDER = "whatsapp_saudi.whatsapp_saudi.doctype.whatsapp_saudi.whatsapp_saudi.send_firebase_notification"
 FRAPPE_TICKET_SUFFIXES = ("_usr", "_pwd", "_otp_secret", "_token")
 
 
@@ -134,12 +133,14 @@ def _drop_request(request_id, req, tmp_id=None):
 # ── Frappe's 2FA ticket (set by frappe.twofactor.cache_2fa_data) ─────────────
 
 def _ticket_user(tmp_id):
-    return frappe.cache.get_value(tmp_id + "_usr", use_local_cache=False)
+    # Read it the way frappe.twofactor does (works on v15, which has no use_local_cache).
+    return frappe.safe_decode(frappe.cache.get(tmp_id + "_usr"))
 
 
 def _clear_frappe_ticket(tmp_id):
-    for suffix in FRAPPE_TICKET_SUFFIXES:
-        frappe.cache.delete_value(tmp_id + suffix)
+    # frappe.twofactor stores these with a plain cache.set (no key prefix), so delete them the same way;
+    # delete_value would prefix the keys and remove nothing.
+    frappe.cache.delete(*[tmp_id + suffix for suffix in FRAPPE_TICKET_SUFFIXES])
 
 
 # ── OTP secret and its fingerprint ───────────────────────────────────────────
@@ -184,6 +185,16 @@ def _valid_device(user):
         auth_event("2fa_device_removed", user=user, reason="secret_reset")
         return None
     return dev
+
+
+def _employee_token(user):
+    """The FCM token on the user's Employee (Employee.custom_token, a whatsapp_saudi field), or ""."""
+    if not user or not frappe.db.has_column("Employee", "custom_token"):
+        return ""
+    token = frappe.db.get_value(
+        "Employee", {"user_id": user, "status": "Active"}, "custom_token", order_by="modified desc"
+    )
+    return (token or "").strip()
 
 
 def _verify_signed(endpoint, fields):
@@ -238,13 +249,83 @@ def _browser_label(ua):
     return f"{browser} on {system}" if system else browser
 
 
-def _send_push(request_id, token, site, user):
-    """Background job: send the notification through whatsapp_saudi, record the result."""
-    sent = False
+def _firebase_app():
+    """The default firebase_admin app, built from the Whatsapp Saudi settings if not yet initialised."""
+    import firebase_admin
+    from firebase_admin import credentials
+
     try:
-        result = frappe.call(SENDER, title="Login Attempt", body=f"Log in to {site} as {user}", client_token=token)
-        sent = isinstance(result, dict) and bool(result.get("response")) and "error" not in result
-    except Exception:
+        return firebase_admin.get_app()
+    except ValueError:
+        pass
+    ws = frappe.get_single("Whatsapp Saudi")
+    if not cint(ws.firebase_notification):
+        raise frappe.ValidationError("Firebase Notification is off in Whatsapp Saudi settings")
+    fields = ("type", "project_id", "private_key_id", "client_email", "client_id", "auth_uri",
+              "token_uri", "auth_provider_x509_cert_url", "client_x509_cert_url")
+    config = {f: ws.get(f) for f in fields}
+    config["private_key"] = (ws.private_key or "").replace("\\n", "\n")
+    return firebase_admin.initialize_app(credentials.Certificate(config))
+
+
+def _login_message(request_id, token, site, user):
+    """Data-only push: the app builds the notification with Allow and Deny buttons itself.
+    The apns part makes iOS show it, with the buttons of the erpgulf_login_request category."""
+    from firebase_admin import messaging
+
+    title, body = "Login Attempt", f"Log in to {site} as {user}"
+    return messaging.Message(
+        token=token,
+        data={"type": "login_request", "request_id": request_id, "title": title, "body": body},
+        android=messaging.AndroidConfig(priority="high"),
+        apns=messaging.APNSConfig(
+            headers={"apns-priority": "10"},
+            payload=messaging.APNSPayload(
+                aps=messaging.Aps(
+                    alert=messaging.ApsAlert(title=title, body=body),
+                    category="erpgulf_login_request",
+                    sound="default",
+                )
+            ),
+        ),
+    )
+
+
+DEBUG_CONFIG_KEY = "employee_app_twofa_debug"  # bench --site <site> set-config employee_app_twofa_debug 1
+
+
+def _debug_on():
+    return bool(cint(frappe.conf.get(DEBUG_CONFIG_KEY)))
+
+
+def _mask(token):
+    return f"…{token[-6:]}" if token else "(none)"
+
+
+def push_log(title, failed=False, **fields):
+    """Error Log entry for the push flow. Failures always; everything else only in debug mode.
+    Shows only the token's last 6 characters, never codes, secrets or tmp_id."""
+    if not failed and not _debug_on():
+        return
+    lines = "\n".join(f"{k}: {v}" for k, v in fields.items())
+    if failed:
+        lines += "\n\n" + frappe.get_traceback()
+    frappe.log_error(title=title, message=lines)
+
+
+def _send_push(request_id, token, site, user):
+    """Background job: send the sign-in push, record the result."""
+    from firebase_admin import messaging
+
+    sent = False
+    info = {"user": user, "request_id": request_id, "token": _mask(token)}
+    try:
+        app = _firebase_app()
+        message_id = messaging.send(_login_message(request_id, token, site, user), app=app)
+        sent = bool(message_id)
+        push_log("2FA push sent", project=app.project_id, message_id=message_id, **info)
+    except Exception as e:
+        push_log("2FA push failed", failed=True, error=f"{type(e).__name__}: {e}", **info)
         sent = False
     req = _load_request(request_id)
     if req:

@@ -36,6 +36,7 @@ from employee_app.TwoFA.push import (
     _current_secret,
     _del,
     _drop_request,
+    _employee_token,
     _err,
     _fingerprint,
     _firebase_on,
@@ -44,6 +45,7 @@ from employee_app.TwoFA.push import (
     _load_request,
     _ok,
     _save_request,
+    push_log,
     _set,
     _site_label,
     _ticket_name,
@@ -71,7 +73,14 @@ def login_start(tmp_id=None, resend=0):
         _set(f"2fa:window:{user}", "1", WINDOW_TTL)
 
         dev = _valid_device(user)
-        if not dev:
+        # The FCM token comes from the user's Employee (custom_token); the registered phone's
+        # token is the fallback. Allow/Deny still needs a registered phone to sign respond.
+        employee_token = _employee_token(user)
+        token = employee_token or (dev.push_token if dev else "")
+        token_source = "Employee" if employee_token else "registered phone"
+        if not dev and not token:
+            push_log("2FA push skipped: no FCM token on Employee and no registered phone", user=user,
+                     hint="Set the token field on the Employee linked to this user, or register the phone")
             return _ok(state="no_device")
 
         ticket = _ticket_name(tmp_id)
@@ -83,6 +92,7 @@ def login_start(tmp_id=None, resend=0):
         try:
             throttle(f"2fa:push:{user}", *PUSH_LIMIT)
         except frappe.RateLimitExceededError:
+            push_log("2FA push skipped: rate limited", user=user, limit=f"{PUSH_LIMIT[0]} per {PUSH_LIMIT[1]} s")
             return _ok(state="rate_limited")
 
         if existing:
@@ -96,19 +106,25 @@ def login_start(tmp_id=None, resend=0):
             "ip": getattr(frappe.local, "request_ip", None),
             "browser": _browser_label(frappe.get_request_header("User-Agent")),
             "created": str(now_datetime())[:19],
-            "push": "queued" if dev.push_token else "failed",
+            "push": "queued" if token else "failed",
         }
         _set(f"2fa:req:{request_id}", json.dumps(req), REQUEST_TTL)
         _set(ticket, request_id, REQUEST_TTL)
         _set(f"2fa:user:{user}", request_id, REQUEST_TTL)
 
-        if dev.push_token:
+        if not token:
+            push_log("2FA push skipped: phone has no FCM token", user=user, request_id=request_id,
+                     hint="register_device or update_push_token was sent without push_token")
+        if token:
+            push_log("2FA push queued" if dev else "2FA push queued (no registered phone)",
+                     user=user, request_id=request_id, token_from=token_source,
+                     token=f"…{token[-6:]}", browser=req["browser"], ip=req["ip"])
             frappe.enqueue(
                 "employee_app.TwoFA.push._send_push",
                 queue="short",
                 enqueue_after_commit=True,
                 request_id=request_id,
-                token=dev.push_token,
+                token=token,
                 site=_site_label(),
                 user=user,
             )
@@ -178,9 +194,12 @@ def register_device(user=None, code=None, device_id=None, public_key=None, push_
             count = cint(_get(fail_bucket)) + 1
             _set(fail_bucket, str(count), _ttl(fail_bucket) or REG_FAIL_LIMIT[1])
             auth_event("2fa_register_failed", user=user)
+            push_log("2FA phone registration failed: bad code", user=user, attempts=count)
             return _err(401, "bad_code", "Could not register. Check the code and try again")
 
         if not _get(f"2fa:window:{user}"):
+            push_log("2FA phone registration failed: window closed", user=user,
+                     hint="Sign in on the web with the password first, then register within 30 minutes")
             return _err(403, "window_closed", "Sign in on the web first, then scan again")
 
         if not frappe.db.get_value("User", user, "enabled") or not _two_factor_applies(user):
@@ -209,6 +228,8 @@ def register_device(user=None, code=None, device_id=None, public_key=None, push_
 
         _del(f"2fa:window:{user}", fail_bucket)
         auth_event("2fa_device_registered", user=user, platform=platform)
+        push_log("2FA phone registered", user=user, platform=platform,
+                 token="(none)" if not push_token else f"…{push_token[-6:]}")
         return _ok(push=_firebase_on(), server_time=int(time.time()))
 
     return _guard("register_device", run)
@@ -270,6 +291,7 @@ def respond(**kwargs):
         if _get(f"2fa:user:{user}") == request_id:
             _del(f"2fa:user:{user}")
         auth_event("2fa_push_" + result, user=user)
+        push_log(f"2FA push {result} on phone", user=user, request_id=request_id)
         return _ok(result=result)
 
     return _guard("respond", run)
