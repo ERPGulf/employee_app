@@ -73,15 +73,13 @@ def login_start(tmp_id=None, resend=0):
         _set(f"2fa:window:{user}", "1", WINDOW_TTL)
 
         dev = _valid_device(user)
-        # The FCM token comes from the user's Employee (custom_token); the registered phone's
-        # token is the fallback. Allow/Deny still needs a registered phone to sign respond.
-        employee_token = _employee_token(user)
-        token = employee_token or (dev.push_token if dev else "")
-        token_source = "Employee" if employee_token else "registered phone"
-        if not dev and not token:
-            push_log("2FA push skipped: no FCM token on Employee and no registered phone", user=user,
-                     hint="Set the token field on the Employee linked to this user, or register the phone")
+        if not dev:
+            push_log("2FA push skipped: no registered phone", user=user)
             return _ok(state="no_device")
+        # Push goes to the registered phone, the only one that can sign Allow/Deny.
+        # The Employee's token (custom_token) is only a fallback when the phone sent none.
+        token = dev.push_token or _employee_token(user)
+        token_source = "registered phone" if dev.push_token else "Employee"
 
         ticket = _ticket_name(tmp_id)
         existing_id = _get(ticket)
@@ -116,7 +114,7 @@ def login_start(tmp_id=None, resend=0):
             push_log("2FA push skipped: phone has no FCM token", user=user, request_id=request_id,
                      hint="register_device or update_push_token was sent without push_token")
         if token:
-            push_log("2FA push queued" if dev else "2FA push queued (no registered phone)",
+            push_log("2FA push queued",
                      user=user, request_id=request_id, token_from=token_source,
                      token=f"…{token[-6:]}", browser=req["browser"], ip=req["ip"])
             frappe.enqueue(
