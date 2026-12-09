@@ -133,14 +133,20 @@ def _drop_request(request_id, req, tmp_id=None):
 # ── Frappe's 2FA ticket (set by frappe.twofactor.cache_2fa_data) ─────────────
 
 def _ticket_user(tmp_id):
-    # Read it the way frappe.twofactor does (works on v15, which has no use_local_cache).
-    return frappe.safe_decode(frappe.cache.get(tmp_id + "_usr"))
+    # v16 stores the ticket with cache.set_value (prefixed key); v15 with a plain cache.set. Try both.
+    key = tmp_id + "_usr"
+    try:
+        user = frappe.cache.get_value(key, use_local_cache=False)
+    except TypeError:  # v15: get_value has no use_local_cache
+        user = frappe.cache.get_value(key)
+    return user or frappe.safe_decode(frappe.cache.get(key))
 
 
 def _clear_frappe_ticket(tmp_id):
-    # frappe.twofactor stores these with a plain cache.set (no key prefix), so delete them the same way;
-    # delete_value would prefix the keys and remove nothing.
-    frappe.cache.delete(*[tmp_id + suffix for suffix in FRAPPE_TICKET_SUFFIXES])
+    # Delete both spellings of the keys: prefixed (v16 set_value) and plain (v15 cache.set).
+    keys = [tmp_id + suffix for suffix in FRAPPE_TICKET_SUFFIXES]
+    frappe.cache.delete_value(keys)
+    frappe.cache.delete(*keys)
 
 
 # ── OTP secret and its fingerprint ───────────────────────────────────────────
