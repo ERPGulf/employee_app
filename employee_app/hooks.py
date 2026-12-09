@@ -63,6 +63,17 @@ persistent_cache_keys = ["employee_app:auth:*"]
 # Two-factor sign-in (employee_app/TwoFA/)
 before_login = ["employee_app.TwoFA.login.install"]
 
+# Frappe v15 has no before_login hook, so on v15 the 2FA wrappers are installed per request.
+# Decided once when the hooks load, not per request. Remove this block when all sites are on v16.
+try:
+    from frappe import __version__ as _frappe_version
+
+    _frappe_major = int(_frappe_version.split(".")[0])
+except Exception:
+    _frappe_major = 0  # unknown version: take the safe path
+if _frappe_major < 16:
+    before_request = ["employee_app.TwoFA.login.install"]
+
 after_install = "employee_app.TwoFA.setup.after_install"
 after_migrate = ["employee_app.TwoFA.setup.set_otp_issuer", "employee_app.TwoFA.setup.enable_two_factor"]
 on_login = ["employee_app.TwoFA.login.on_login"]
