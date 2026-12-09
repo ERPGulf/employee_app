@@ -370,7 +370,11 @@ def check_setup():
     from employee_app.TwoFA.setup import site_issuer
 
     issuer = frappe.get_system_settings("otp_issuer_name") or ""
-    line(issuer == site_issuer(), f"OTP Issuer Name '{issuer}' matches the site address '{site_issuer()}'")
+    expected = site_issuer()
+    line(
+        bool(expected) and issuer == expected,
+        f"OTP Issuer Name '{issuer}' matches host_name '{expected or 'not set in site_config.json'}'",
+    )
 
     outgoing = frappe.db.exists("Email Account", {"enable_outgoing": 1, "default_outgoing": 1})
     line(bool(outgoing), "Default outgoing Email Account")
