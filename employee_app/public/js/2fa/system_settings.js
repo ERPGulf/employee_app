@@ -26,8 +26,10 @@ frappe.ui.form.on("System Settings", {
 				</div>`
 			);
 
-			// Under High and Maximum, two-factor sign-in cannot be switched off here
-			frm.set_df_property("enable_two_factor_auth", "read_only", policy === "Standard: by role" ? 0 : 1);
+			// Under High and Maximum, two-factor sign-in cannot be switched off here.
+			// Lock the box only once it is on, so a new site can still switch it on.
+			const locked = policy !== "Standard: by role" && cint(frm.doc.enable_two_factor_auth);
+			frm.set_df_property("enable_two_factor_auth", "read_only", locked ? 1 : 0);
 		});
 	},
 });

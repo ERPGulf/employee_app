@@ -60,11 +60,11 @@ auth_hooks = ["employee_app.auth_core.service_gate"]
 # ERPNext calls on every Employee save.
 persistent_cache_keys = ["employee_app:auth:*"]
 
-# On-screen QR enrolment for two-factor sign-in (employee_app/twofa.py)
+# Two-factor sign-in (employee_app/TwoFA/)
 before_login = ["employee_app.TwoFA.login.install"]
 
-after_install = "employee_app.TwoFA.setup.set_otp_issuer"
-after_migrate = ["employee_app.TwoFA.setup.set_otp_issuer"]
+after_install = "employee_app.TwoFA.setup.after_install"
+after_migrate = ["employee_app.TwoFA.setup.set_otp_issuer", "employee_app.TwoFA.setup.enable_two_factor"]
 on_login = ["employee_app.TwoFA.login.on_login"]
 override_whitelisted_methods = {
     "frappe.twofactor.reset_otp_secret": "employee_app.TwoFA.login.reset_otp_secret"
