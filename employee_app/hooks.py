@@ -40,16 +40,11 @@ doc_events = {
         "validate": "employee_app.gauth.validate_coordinates"
     },
     "User": {
-        "on_update": "employee_app.auth_core.on_user_disabled",
-        "after_insert": "employee_app.TwoFA.login.on_user_after_insert"
-    },
-    "System Settings": {
-        "validate": "employee_app.TwoFA.policy.validate_system_settings"
+        "on_update": "employee_app.auth_core.on_user_disabled"
     }
 }
 doctype_js = {
     "Employee Notification": "public/fetch_employee.js",
-    "System Settings": "public/js/2fa/system_settings.js",
 }
 
 # Runs after the bearer token is resolved: keeps the app's shared service token
@@ -60,24 +55,4 @@ auth_hooks = ["employee_app.auth_core.service_gate"]
 # ERPNext calls on every Employee save.
 persistent_cache_keys = ["employee_app:auth:*"]
 
-# Two-factor sign-in (employee_app/TwoFA/)
-before_login = ["employee_app.TwoFA.login.install"]
-
-# Frappe v15 has no before_login hook, so on v15 the 2FA wrappers are installed per request.
-# Decided once when the hooks load, not per request. Remove this block when all sites are on v16.
-try:
-    from frappe import __version__ as _frappe_version
-
-    _frappe_major = int(_frappe_version.split(".")[0])
-except Exception:
-    _frappe_major = 0  # unknown version: take the safe path
-if _frappe_major < 16:
-    before_request = ["employee_app.TwoFA.login.install"]
-
-after_install = "employee_app.TwoFA.setup.after_install"
-after_migrate = ["employee_app.TwoFA.setup.set_otp_issuer", "employee_app.TwoFA.setup.enable_two_factor"]
-on_login = ["employee_app.TwoFA.login.on_login"]
-override_whitelisted_methods = {
-    "frappe.twofactor.reset_otp_secret": "employee_app.TwoFA.login.reset_otp_secret"
-}
-web_include_js = ["/assets/employee_app/js/2fa/login.js"]
+# Two-factor sign-in moved to the erpgulf_security_plus app.

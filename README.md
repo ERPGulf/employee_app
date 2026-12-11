@@ -1,6 +1,6 @@
 ## Employee app for ERPNext
 
-> 🔐 **Two-factor authentication (2FA):** server setup, policy, Firebase push, user and admin flows, mobile API — see **[docs/two-factor-authentication.md](docs/two-factor-authentication.md)**
+> 🔐 **Two-factor authentication (2FA):** server setup, policy, Firebase push, user and admin flows, > **Two-factor authentication (2FA)** has moved to its own app, **[ERPGulf Security Plus](https://github.com/ERPGulf/erpgulf_security_plus)** (`erpgulf_security_plus`).
 
 Attendance and related submissions through mobile APP.
 
