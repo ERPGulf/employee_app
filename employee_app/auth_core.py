@@ -485,8 +485,15 @@ def validate_service_user_change(doc, method=None):
     if not service_user or doc.name != service_user:
         return
     problem = service_user_problem(doc.name, doc.user_type, [r.role for r in doc.get("roles") or []])
-    if problem:
-        frappe.throw(problem)
+    if not problem:
+        return
+    before = doc.get_doc_before_save()
+    if before and service_user_problem(before.name, before.user_type, [r.role for r in before.get("roles") or []]):
+        # Already wrong before this save: let it through, so it can be fixed step by step.
+        # master_token keeps refusing it until it is a Website User without System Manager.
+        frappe.msgprint(problem, alert=True)
+        return
+    frappe.throw(problem)
 
 
 # ── The shared service token stays on the pre-login methods ──────────────────
