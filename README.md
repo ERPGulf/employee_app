@@ -26,6 +26,7 @@ Unless noted as `allow_guest=True`, a valid session/OAuth token is required (see
 3. [Material Request / Stock APIs — `material_request.py`](#material-request--stock-apis--material_requestpy)
 4. [Document Event Hooks](#document-event-hooks)
 5. [Known Issues](#known-issues)
+6. [Security of the mobile sign-in](#security-of-the-mobile-sign-in)
 
 ---
 
@@ -38,6 +39,7 @@ Wraps Frappe's OAuth2 password-grant flow for the `MobileAPP` OAuth Client.
 - **Params:** `api_key` (username), `api_secret` (password), `app_key` (base64-encoded OAuth Client `app_name`, e.g. `MobileAPP`)
 - **Behavior:** Decodes `app_key`, looks up the matching `OAuth Client`, then performs a password-grant request to `frappe.integrations.oauth2.get_token` using that client's `client_id`/`client_secret`.
 - **Returns:** `{"data": {access_token, refresh_token, expires_in, ...}}` (200) or an error message (401/500).
+- **Limits:** with ERPGulf Security Plus installed, 20 failed sign-ins from one IP in an hour block that IP for an hour (429 `too_many_requests`). Administrator, and System Managers once the site switches it on, get no token at all.
 
 ### `employee_app.gauth.generate_custom_token_for_employee`
 - **Auth:** requires login
@@ -202,3 +204,92 @@ An `Employee` block (QR code generation on update, cleanup on trash, location va
 
 - **`gauth.py` defines `validate_location_restriction` twice** — once as a whitelisted API (`employee, latitude, longitude`) and again a few lines later as a plain doc-event handler (`doc, method`). Because both share the same module-level name, the second definition silently replaces the first in `employee_app.gauth`'s namespace. Any call to `employee_app.gauth.validate_location_restriction` as an API will resolve to the `(doc, method)` version and fail (it isn't whitelisted and expects a document object, not `employee`/`latitude`/`longitude`). The doc-event version is also not currently referenced in `hooks.py`. One of the two should be renamed if both behaviors are needed.
 - **`on_submit` (`material_request.py`)** and **`create_qr_code` (`material_request.py`)** are defined as document-event-style handlers but are not registered in `hooks.py`'s `doc_events`, so they currently have no effect unless wired up elsewhere (e.g. a Server Script) or invoked directly.
+
+---
+
+## Security of the mobile sign-in
+
+Site-wide security (2FA, API access, login rules, team users) lives in **[ERPGulf Security Plus](https://github.com/ERPGulf/erpgulf_security_plus)**: see its README, sections 16–22. This section covers the employee app's **own** sign-in.
+
+### Service token (`authentication.master_token`)
+
+Before an employee signs in, the app needs a short service token for the pre-login calls. `master_token` issues it for the **service user** in **Checkin App Setting**.
+
+| Rule | Detail |
+|---|---|
+| Service user | Must be a **Website User** with no roles: never Administrator, a System User or a System Manager. Checked when Checkin App Setting is saved, when the service user's User form is saved, and on every `master_token` call (`service_user_refused` in the log) |
+| Password | Stored **encrypted** (Password field). The patch `encrypt_service_password` gave it a random value nobody knows |
+| `app_key` | The app sends `app_key` (same env value as for `generate_token_secure`) in the **POST body**. Missing: logged (`master_token_without_app_key`), still allowed for old builds. Wrong: 401 |
+| Lifetime | **5 minutes, no refresh token.** When it expires, call `master_token` again |
+| Scope | **Service gate:** only the pre-login methods (`auth_core.PRE_LOGIN_METHODS`); any other call gets 403 (`service_token_outside_pre_login`) |
+| Rate | Per-IP limit (`employee_app_ip_limit_per_hour`, default 600) |
+
+After sign-in, the app uses the **employee's own token**. Refresh with `gauth.create_refresh_token`; each refresh token works once, and a reused one ends all the employee's sessions.
+
+### OTP
+
+| Rule | Detail |
+|---|---|
+| Fixed test OTP | `employee_app_test_otp`, or Whatsapp Saudi **Testing**, works **only on `developer_mode` sites**. On production a random OTP is always sent |
+| Per employee | 1 per 30 s, 10 per hour, 20 per day; 10 wrong codes or passwords in an hour lock the employee for 15 min |
+| Per IP | 200 OTPs per hour |
+| Unknown numbers | 20 lookups of numbers matching no employee per IP per hour, then 429 (stops testing lists of numbers) |
+| Per site | 3 per active employee per day, at least 1000; one Error Log alert "employee_app: daily OTP limit reached" |
+
+### Settings (`site_config.json`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `employee_app_service_gate` | blocks | `log`: only log service-token calls outside the pre-login list |
+| `employee_app_service_token_seconds` | 300 | Service token lifetime |
+| `employee_app_service_token_refresh` | off | `1`: service token gets a refresh token again (old app builds) |
+| `employee_app_ip_limit_per_hour` | 600 | Pre-login calls per IP |
+| `employee_app_unknown_number_limit_per_hour` | 20 | Unknown numbers per IP per hour |
+| `employee_app_otp_daily_limit` | 20 | OTPs per employee per day |
+| `employee_app_otp_ip_limit_per_hour` | 200 | OTPs per IP per hour |
+| `employee_app_otp_site_daily_limit` | 3 × active employees, min 1000 | OTPs per site per day |
+| `employee_app_test_otp` | none | Fixed OTP, `developer_mode` sites only |
+
+### Before updating a live site
+
+1. **Install ERPGulf Security Plus first**, if the site uses 2FA.
+2. **Service user** is a Website User with no roles:
+   `bench --site <site> execute frappe.db.get_single_value --args "['Checkin App Setting', 'user']"`
+3. **Service-token traffic** outside the pre-login list? `grep -c service_token_outside_pre_login logs/employee_app.auth.log`. If above 0, set `employee_app_service_gate log` first.
+4. **Old app builds:** until the new build is out, set `employee_app_service_token_seconds 3600` and `employee_app_service_token_refresh 1`.
+5. Pull, `migrate` (watch for the patch message), `restart`, then test sign-up, OTP, sign-in and reopening the app.
+
+> Never run the test suite on a client site: it loads ERPNext's test setup, which creates and commits test companies and accounts. Use a separate empty test site.
+
+### Troubleshooting
+
+All sign-in events are in `logs/employee_app.auth.log`:
+
+```bash
+tail -50 /opt/<bench>/frappe-bench/logs/employee_app.auth.log
+```
+
+| Symptom or log event | Cause | Fix |
+|---|---|---|
+| Sign-up, OTP and sign-in all fail; `service_user_refused` | Service user has desk rights | Make it a Website User with no roles (untick all roles **and** set User Type in one save), then a new random password (below) |
+| Migrate printed "kept its password (Administrator, System Manager or missing)" | Same | Same |
+| `master_token_wrong_app_key` (401) | App's `app_key` differs from Checkin App Setting → App Key | Fix the env value or the setting |
+| `service_token_outside_pre_login` (403) | App used the service token for another call | Fix the app; meanwhile `employee_app_service_gate log` |
+| Works, then fails after a few minutes | Old build keeps the service token | Settings in step 4 above |
+| 429 "Too many attempts" | An OTP or IP limit | Wait, or raise the matching setting |
+| Fixed test OTP ignored | Site not in `developer_mode` | Use a dev site |
+| "Password setup is not available" | Whatsapp Saudi **Testing** ticked, or the password-setup switches in Checkin App Setting are off | Untick Testing; check the switches |
+
+New random password for the service user (nobody needs to know it):
+
+```bash
+bench --site <site> console
+```
+```python
+import secrets
+from frappe.utils.password import update_password, set_encrypted_password
+p = secrets.token_urlsafe(24)
+update_password("<service user>", p)
+set_encrypted_password("Checkin App Setting", "Checkin App Setting", p, "password")
+frappe.db.commit()
+```
