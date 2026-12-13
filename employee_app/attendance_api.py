@@ -1,7 +1,6 @@
 import frappe
 import json
 import base64
-import hmac
 from datetime import date, datetime, timedelta, time
 import os
 from frappe.utils import cint
