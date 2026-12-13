@@ -25,6 +25,9 @@ OTP_TRIES = 5  # wrong codes that destroy an OTP
 LOCK_AFTER = 10  # wrong OTPs or passwords in an hour that lock the employee
 LOCK_FOR = 15 * 60  # seconds the lock lasts
 TOO_MANY = "Too many attempts. Try again later."
+UNKNOWN_NUMBER_LIMIT = 20  # lookups of unknown numbers per IP per hour
+OTP_DAY_LIMIT = 20  # OTPs per employee per day
+OTP_IP_LIMIT = 200  # OTPs per IP per hour (labour camps and offices share one address)
 
 # What the app's shared service token may call. Each method proves the employee itself.
 PRE_LOGIN_METHODS = {
@@ -115,7 +118,19 @@ def find_employee(raw_mobile):
     matches = [row for row in rows if canonical_mobile(row.cell_number, region) == wanted]
     if len(matches) > 1:
         auth_event("ambiguous_mobile", employees=[row.name for row in matches])
+    if len(matches) != 1:
+        _unknown_number()
     return matches[0] if len(matches) == 1 else None
+
+
+def _unknown_number():
+    """Count lookups of numbers that match no employee, per IP. Past the limit the IP
+    gets 429 on further unknown numbers, so nobody can test a list of numbers to
+    learn who works here. Real employees' own numbers keep working."""
+    if frappe.flags.in_test:
+        return
+    limit = cint(frappe.conf.get("employee_app_unknown_number_limit_per_hour")) or UNKNOWN_NUMBER_LIMIT
+    throttle(f"unknown-number:{getattr(frappe.local, 'request_ip', None)}", limit, 60 * 60)
 
 
 # ── Throttling: atomic fixed-window counters ─────────────────────────────────
@@ -174,8 +189,11 @@ def _digest(code):
 
 def _test_otp():
     """A fixed OTP for testing: employee_app_test_otp in site_config.json, else
-    Whatsapp Saudi's Testing OTP while its Testing box is ticked. Works on any site,
-    production included, so untick Testing as soon as testing is done."""
+    Whatsapp Saudi's Testing OTP while its Testing box is ticked. Only on sites in
+    developer_mode: on production a fixed OTP would let anyone
+    sign in as any employee."""
+    if not frappe.conf.get("developer_mode"):
+        return None
     if frappe.conf.get("employee_app_test_otp"):
         return str(frappe.conf.get("employee_app_test_otp"))
     if _testing_mode():
@@ -189,12 +207,37 @@ def issue_otp(employee):
     _check_lock(employee)
     throttle(f"otp-send:{employee}", 1, 30)  # one OTP per 30 seconds
     throttle(f"otp-send-hour:{employee}", 10, 60 * 60)  # ten OTPs per hour
+    throttle(f"otp-send-day:{employee}", cint(frappe.conf.get("employee_app_otp_daily_limit")) or OTP_DAY_LIMIT, 24 * 60 * 60)
+    if not frappe.flags.in_test:  # shared counters would carry over between test runs
+        ip_limit = cint(frappe.conf.get("employee_app_otp_ip_limit_per_hour")) or OTP_IP_LIMIT
+        throttle(f"otp-send-ip:{getattr(frappe.local, 'request_ip', None)}", ip_limit, 60 * 60)
+        _site_otp_cap()
     code = _test_otp() or str(100000 + secrets.randbelow(900000))  # 6 digits, no leading zero
     # Reviewed: _key isolates tenants; the Lua consume script needs an unpickled digest.
     cache = frappe.cache()  # nosemgrep: frappe-cache-breaks-multitenancy
     cache.set(_key(f"otp:{employee}"), _digest(code), ex=OTP_TTL)
     cache.delete(_key(f"otp-try:{employee}"))
     return code
+
+
+def _site_otp_cap():
+    """All OTPs of this site in a day: a cap against SMS/WhatsApp cost abuse, with one
+    alert in the Error Log when it is reached. Default: 3 per active employee, at least
+    1000 (employee_app_otp_site_daily_limit overrides)."""
+    limit = cint(frappe.conf.get("employee_app_otp_site_daily_limit")) or max(
+        1000, 3 * frappe.db.count("Employee", {"status": "Active"})
+    )
+    sent = _hit("otp-send-site-day", 24 * 60 * 60)
+    if sent == limit + 1:
+        auth_event("otp_site_daily_limit_reached", limit=limit)
+        frappe.log_error(
+            title="employee_app: daily OTP limit reached",
+            message=f"{limit} OTPs were sent today. Further OTPs are refused until the day's window ends. "
+            "If this is genuine, raise employee_app_otp_site_daily_limit in site_config.json.",
+            defer_insert=True,
+        )
+    if sent > limit:
+        raise frappe.RateLimitExceededError(TOO_MANY)
 
 
 def verify_otp(employee, code):
@@ -423,14 +466,36 @@ def on_user_disabled(doc, method=None):
         auth_event("tokens_revoked", user=doc.name, reason="user_disabled")
 
 
+# ── The shared service user: never desk rights ──────────────────────────────
+
+def service_user_problem(user, user_type=None, roles=None):
+    """Why this user cannot be the app's shared service user, or None."""
+    if user == "Administrator":
+        return _("Administrator cannot be the service user. Use a Website User with no roles.")
+    if (user_type or frappe.db.get_value("User", user, "user_type")) != "Website User":
+        return _("The service user {0} must be a Website User, not a System User.").format(user)
+    if "System Manager" in (roles if roles is not None else frappe.get_roles(user)):
+        return _("The service user {0} must not have the System Manager role.").format(user)
+    return None
+
+
+def validate_service_user_change(doc, method=None):
+    """User validate: the service user cannot be given desk rights on its User form."""
+    service_user = frappe.db.get_single_value("Checkin App Setting", "user")
+    if not service_user or doc.name != service_user:
+        return
+    problem = service_user_problem(doc.name, doc.user_type, [r.role for r in doc.get("roles") or []])
+    if problem:
+        frappe.throw(problem)
+
+
 # ── The shared service token stays on the pre-login methods ──────────────────
 
 def service_gate():
     """auth_hooks: limit the app's service token to PRE_LOGIN_METHODS.
 
-    With employee_app_service_gate = "enforce" in site_config.json, other calls
-    get 403. Otherwise they are only logged, so a tenant can review its app
-    traffic before enforcing.
+    Other calls get 403, unless employee_app_service_gate = "log" in
+    site_config.json, which only logs them (to review a site's app traffic).
     """
     if not frappe.get_request_header("Authorization") or frappe.session.user in (None, "", "Guest"):
         return
@@ -441,5 +506,5 @@ def service_gate():
     if method in PRE_LOGIN_METHODS:
         return
     auth_event("service_token_outside_pre_login", method=method)
-    if frappe.conf.get("employee_app_service_gate") == "enforce":
+    if frappe.conf.get("employee_app_service_gate") != "log":
         raise frappe.PermissionError

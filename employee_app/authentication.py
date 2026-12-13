@@ -4,7 +4,7 @@ import base64
 import re
 import frappe
 from frappe import _
-from frappe.utils import now_datetime
+from frappe.utils import cint, now_datetime
 from frappe.utils.password import update_password
 from werkzeug.wrappers import Response
 
@@ -21,6 +21,8 @@ from employee_app.auth_core import (
     send_otp,
     throttle_ip,
     throttled_reply,
+    auth_event,
+    service_user_problem,
     verify_otp,
 )
 from employee_app.gauth import _authenticate, _issue_bearer_token
@@ -205,6 +207,8 @@ def generate_and_send_otp(mobile_no: str | int | None = None):
             status=200, mimetype="application/json",
         )
 
+    except frappe.RateLimitExceededError:
+        return throttled_reply()
     except Exception as e:
         frappe.log_error(title="send_otp error", message=frappe.get_traceback())
         return Response(
@@ -534,15 +538,20 @@ def refresh_employee_token(refresh_token: Any):
         return failure_reply("refresh_employee_token")
 
 
-# Existing public service-token bootstrap; configured credentials do not identify the caller.
-# Tenants must provision a limited service user; service_gate enforcement remains tenant controlled.
+# Public service-token bootstrap for the app's pre-login calls. Hardened: per-IP limit,
+# app_key from the app, a service user without desk rights (encrypted password), a
+# 5-minute token without refresh, and service_gate keeps it on the pre-login methods.
 @frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 def master_token():
+        try:
+            throttle_ip("master_token")
+        except frappe.RateLimitExceededError:
+            return throttled_reply()
         try:
             try:
                 doc=frappe.get_doc("Checkin App Setting")
                 api_key = doc.user
-                api_secret = doc.password
+                api_secret = doc.get_password("password", raise_exception=False)
                 key=doc.app_key
 
 
@@ -555,6 +564,20 @@ def master_token():
                     json.dumps(
                         {"message": "Security Parameters are not valid", "user_count": 0}
                     ),
+                    status=401,
+                    mimetype="application/json",
+                )
+
+            # app_key from the mobile app's env file. For now both app builds work: a missing
+            # key is only logged (old builds); a wrong key is refused. After the new build
+            # is everywhere, refuse a missing key too (master_token_without_app_key in the log).
+            sent = frappe.form_dict.get("app_key")
+            if not isinstance(sent, str) or not sent:
+                auth_event("master_token_without_app_key")
+            elif not hmac.compare_digest(sent.encode(), (key or "").encode()):
+                auth_event("master_token_wrong_app_key")
+                return Response(
+                    json.dumps({"message": "Security Parameters are not valid", "user_count": 0}),
                     status=401,
                     mimetype="application/json",
                 )
@@ -576,6 +599,15 @@ def master_token():
                     mimetype="application/json",
                 )
 
+            # The shared service user must have no desk rights (auth_core.service_user_problem).
+            if service_user_problem(api_key):
+                auth_event("service_user_refused", user=api_key)
+                return Response(
+                    json.dumps({"message": "Security Parameters are not valid", "user_count": 0}),
+                    status=401,
+                    mimetype="application/json",
+                )
+
             # Password checked and token created in-process — Frappe no longer
             # supports the OAuth password grant via oauth2.get_token.
             user = _authenticate(api_key, api_secret)
@@ -590,7 +622,11 @@ def master_token():
 
             return Response(
                 json.dumps({
-                    "data": _issue_bearer_token(user, client.name, client.scopes),
+                    "data": _issue_bearer_token(
+                        user, client.name, client.scopes,
+                        expires_in=cint(frappe.conf.get("employee_app_service_token_seconds")) or 300,
+                        refresh=bool(cint(frappe.conf.get("employee_app_service_token_refresh"))),
+                    ),
                 }),
                 status=200,
                 mimetype="application/json",

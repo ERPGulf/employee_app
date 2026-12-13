@@ -40,7 +40,8 @@ doc_events = {
         "validate": "employee_app.gauth.validate_coordinates"
     },
     "User": {
-        "on_update": "employee_app.auth_core.on_user_disabled"
+        "on_update": "employee_app.auth_core.on_user_disabled",
+        "validate": "employee_app.auth_core.validate_service_user_change",
     }
 }
 doctype_js = {
@@ -48,7 +49,7 @@ doctype_js = {
 }
 
 # Runs after the bearer token is resolved: keeps the app's shared service token
-# on the pre-login methods (log-only until site_config sets employee_app_service_gate).
+# on the pre-login methods (blocked; employee_app_service_gate = "log" only logs them).
 auth_hooks = ["employee_app.auth_core.service_gate"]
 
 # OTPs, lockouts and throttle counters must survive frappe.clear_cache(), which

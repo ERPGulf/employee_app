@@ -496,23 +496,22 @@ class TestServiceGate(AuthTestCase):
         frappe.db.set_single_value("Checkin App Setting", "user", service)
         frappe.set_user(service)
         self.assertIsNone(self.call_gate("/api/method/employee_app.sign_in.sign_in_api"))
-        self.assertIsNone(self.call_gate("/api/resource/Employee"))  # log-only by default
-        with patch.dict(frappe.conf, {"employee_app_service_gate": "enforce"}):
-            self.assertIsNone(self.call_gate("/api/method/employee_app.gauth.create_new_password"))
-            for path in ("/api/resource/Employee", "/api/method/employee_app.attendance_api.error_log",
-                         "/api/v2/document/User/Administrator"):
-                with self.assertRaises(frappe.PermissionError):
-                    self.call_gate(path)
+        self.assertIsNone(self.call_gate("/api/method/employee_app.gauth.create_new_password"))
+        for path in ("/api/resource/Employee", "/api/method/employee_app.attendance_api.error_log",
+                     "/api/v2/document/User/Administrator"):
+            with self.assertRaises(frappe.PermissionError):  # blocked by default
+                self.call_gate(path)
+        with patch.dict(frappe.conf, {"employee_app_service_gate": "log"}):
+            self.assertIsNone(self.call_gate("/api/resource/Employee"))  # "log" only logs
 
     def test_other_users_are_not_gated(self):
         frappe.db.set_single_value("Checkin App Setting", "user", "Administrator")
         frappe.set_user(self.make().user)
-        with patch.dict(frappe.conf, {"employee_app_service_gate": "enforce"}):
-            self.assertIsNone(self.call_gate("/api/resource/Employee"))
+        self.assertIsNone(self.call_gate("/api/resource/Employee"))
 
 
 class TestWhatsappTestingOtp(FrappeTestCase):
-    """Whatsapp Saudi's Testing OTP is honoured on any site while Testing is ticked."""
+    """Whatsapp Saudi's Testing OTP is honoured only on developer_mode sites while Testing is ticked."""
 
     def check(self, conf, testing, expected):
         def single(doctype, field):
@@ -531,8 +530,9 @@ class TestWhatsappTestingOtp(FrappeTestCase):
     def test_ignored_while_testing_is_unticked(self):
         self.check({"developer_mode": 1, "employee_app_test_otp": None}, 0, None)
 
-    def test_used_on_production_sites_while_testing_is_ticked(self):
-        self.check({"developer_mode": 0, "employee_app_test_otp": None}, 1, "123456")
+    def test_never_used_on_production_sites(self):
+        self.check({"developer_mode": 0, "employee_app_test_otp": None}, 1, None)
+        self.check({"developer_mode": 0, "employee_app_test_otp": "654321"}, 1, None)
 
     def test_site_config_otp_wins(self):
         self.check({"developer_mode": 1, "employee_app_test_otp": "654321"}, 1, "654321")

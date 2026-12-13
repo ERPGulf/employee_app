@@ -145,6 +145,12 @@ The order of operations:
 
 | Key | Effect |
 |---|---|
-| `employee_app_service_gate` | `"enforce"` refuses the service token outside the pre-login methods. Unset, those calls are only logged to `logs/employee_app.auth.log` |
+| `employee_app_service_gate` | Refuses the service token outside the pre-login methods (default). `"log"` only logs those calls to `logs/employee_app.auth.log` |
+| `employee_app_service_token_seconds` | Lifetime of the `master_token` service token (default 300 seconds) |
+| `employee_app_service_token_refresh` | `1` gives the service token a refresh token again (default: none) |
+| `employee_app_unknown_number_limit_per_hour` | Lookups of numbers that match no employee, per IP per hour, before 429 (default 20) |
+| `employee_app_otp_daily_limit` | OTPs per employee per day (default 20) |
+| `employee_app_otp_ip_limit_per_hour` | OTPs per IP per hour (default 200) |
+| `employee_app_otp_site_daily_limit` | OTPs per site per day; reaching it writes one Error Log alert (default 3 per active employee, at least 1000) |
 | `employee_app_ip_limit_per_hour` | Overrides the per-IP limit |
-| `employee_app_test_otp` | A fixed OTP for automated tests. Without it, any site (production included) uses Whatsapp Saudi's **Testing OTP** while **Testing** is ticked, and sends nothing by WhatsApp; with Testing unticked, a random OTP is sent by WhatsApp |
+| `employee_app_test_otp` | A fixed OTP for automated tests. Without it, Whatsapp Saudi's **Testing OTP** is used while **Testing** is ticked, and nothing is sent by WhatsApp. **Only on sites with `developer_mode` on**: on any other site a random OTP is always sent |

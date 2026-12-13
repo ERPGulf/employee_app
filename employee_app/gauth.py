@@ -15,10 +15,10 @@ def _json(data, status):
     return Response(json.dumps(data), status=status, mimetype="application/json")
 
 
-def _issue_bearer_token(user, client_name, scopes, expires_in=3600):
+def _issue_bearer_token(user, client_name, scopes, expires_in=3600, refresh=True):
     """Create an OAuth Bearer Token in-process (works before and after Frappe 15.122.0)."""
     access_token = frappe.generate_hash(length=30)
-    refresh_token = frappe.generate_hash(length=30)
+    refresh_token = frappe.generate_hash(length=30) if refresh else None
     frappe.get_doc({
         "doctype": "OAuth Bearer Token",
         "client": client_name,
