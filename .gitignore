@@ -3,4 +3,6 @@
 *.egg-info
 *.swp
 tags
-node_modules
+node_modules__pycache__/
+.ruff_cache/
+*.code-workspace
