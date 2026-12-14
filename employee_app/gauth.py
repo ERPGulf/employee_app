@@ -18,14 +18,16 @@ def _json(data, status):
 def _issue_bearer_token(user, client_name, scopes, expires_in=3600, refresh=True):
     """Create an OAuth Bearer Token in-process (works before and after Frappe 15.122.0)."""
     access_token = frappe.generate_hash(length=30)
-    refresh_token = frappe.generate_hash(length=30) if refresh else None
+    stored_refresh = frappe.generate_hash(length=30) if refresh else None
+    # The apps' SDK needs a string here. When refresh is off it is not stored, so it cannot be used.
+    refresh_token = stored_refresh or frappe.generate_hash(length=30)
     frappe.get_doc({
         "doctype": "OAuth Bearer Token",
         "client": client_name,
         "user": user,
         "scopes": scopes,
         "access_token": access_token,
-        "refresh_token": refresh_token,
+        "refresh_token": stored_refresh,
         "expires_in": expires_in,
         "expiration_time": now_datetime() + timedelta(seconds=expires_in),
         "status": "Active",
