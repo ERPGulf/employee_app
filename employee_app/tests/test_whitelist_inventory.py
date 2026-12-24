@@ -25,6 +25,7 @@ REVIEWED = {
     "employee_app.gauth.generate_custom_token": "login; disabled, always 500",
     "employee_app.gauth.getToken2": "login; no-op",
     "employee_app.gauth.whoami": "login; returns the session user",
+    "employee_app.modules.api.get_my_modules": "login; session employee only; returns their modules",
 }
 
 # Business APIs from before the remediation, not yet reviewed one by one. They need an
