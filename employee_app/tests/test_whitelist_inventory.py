@@ -26,6 +26,7 @@ REVIEWED = {
     "employee_app.gauth.getToken2": "login; no-op",
     "employee_app.gauth.whoami": "login; returns the session user",
     "employee_app.modules.api.get_my_modules": "login; session employee only; returns their modules",
+    "employee_app.modules.api.get_app_requirements": "service token; minimum version and company name only",
 }
 
 # Business APIs from before the remediation, not yet reviewed one by one. They need an

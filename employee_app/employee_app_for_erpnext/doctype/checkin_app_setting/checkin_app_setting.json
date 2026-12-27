@@ -54,7 +54,12 @@
   "field34",
   "field35",
   "modules_section",
-  "modules"
+  "modules",
+  "app_information_section",
+  "minimum_version_ios",
+  "minimum_version_android",
+  "support_contact",
+  "company_display_name"
  ],
  "fields": [
   {
@@ -327,6 +332,31 @@
    "fieldtype": "Table",
    "label": "Modules",
    "options": "Employee App Module"
+  },
+  {
+   "fieldname": "app_information_section",
+   "fieldtype": "Section Break",
+   "label": "App Information"
+  },
+  {
+   "fieldname": "minimum_version_ios",
+   "fieldtype": "Data",
+   "label": "Minimum Version iOS"
+  },
+  {
+   "fieldname": "minimum_version_android",
+   "fieldtype": "Data",
+   "label": "Minimum Version Android"
+  },
+  {
+   "fieldname": "support_contact",
+   "fieldtype": "Data",
+   "label": "Support Contact"
+  },
+  {
+   "fieldname": "company_display_name",
+   "fieldtype": "Data",
+   "label": "Company Display Name"
   }
  ],
  "grid_page_length": 50,
@@ -334,7 +364,7 @@
  "issingle": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-23 09:36:23.871292",
+ "modified": "2026-12-25 10:37:58.109342",
  "modified_by": "Administrator",
  "module": "Employee app for ERPNext",
  "name": "Checkin App Setting",

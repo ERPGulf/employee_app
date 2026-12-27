@@ -22,3 +22,20 @@ def get_modules_for_user():
         })
     return modules
 
+def get_company_name():
+    settings = frappe.get_cached_doc("Checkin App Setting")
+    if settings.get("company_display_name"):
+        return settings.get("company_display_name")
+    company = settings.get("company")
+    if not company:
+        return ""
+    return frappe.get_cached_value("Company", company, "company_name") or company
+
+
+def get_minimum_version(platform):
+    settings = frappe.get_cached_doc("Checkin App Setting")
+    if platform == "ios":
+        return settings.get("minimum_version_ios") or ""
+    if platform == "android":
+        return settings.get("minimum_version_android") or ""
+    return ""
