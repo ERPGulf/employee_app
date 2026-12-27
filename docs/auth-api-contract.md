@@ -44,7 +44,8 @@ Mobile numbers are compared exactly, after normalizing to E.164: national format
   "employee_has_existing_password": false,
   "employee_has_signed_up": true,
   "otp_verified_password_setup": false,
-  "erp_web_password_setup_allowed": false
+  "erp_web_password_setup_allowed": false,
+  "company_name": "Example Company"
 }
 ```
 

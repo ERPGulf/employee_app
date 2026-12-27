@@ -28,7 +28,15 @@ from employee_app.auth_core import (
 )
 from employee_app.gauth import _authenticate, _issue_bearer_token
 
+from employee_app.modules.logic import get_company_name
 
+
+def company_name_for_sign_in():
+    try:
+        return get_company_name()
+    except Exception:
+        log_failure("company_name_for_sign_in")
+        return ""
 # ════════════════════════════════════════════════════════════════════════════════
 # PUBLIC — Look up an Employee's login policy by phone number (no OTP sent)
 # ════════════════════════════════════════════════════════════════════════════════
@@ -75,6 +83,7 @@ def get_employee_login_policy(mobile: str | int | None = None):
                 "otp_verified_password_setup": password_setup_allowed(employee),
                 # Separate offer for OTP-only employees: a password for the ERP website.
                 "erp_web_password_setup_allowed": erp_password_setup_allowed(employee),
+                "company_name": company_name_for_sign_in(),
             }),
             status=200, mimetype="application/json",
         )
