@@ -42,6 +42,7 @@ PRE_LOGIN_METHODS = {
     "employee_app.sign_in.sign_in_api",
     "employee_app.gauth.create_new_password",
     "employee_app.gauth.create_refresh_token",
+    "employee_app.modules.api.get_app_requirements",
 }
 
 
